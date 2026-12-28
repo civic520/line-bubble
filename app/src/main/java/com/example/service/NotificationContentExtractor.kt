@@ -160,7 +160,8 @@ object NotificationContentExtractor {
                     )
                 }
                 if (payloads.isNotEmpty()) {
-                    val withPicture = attachNotificationPicture(notification, payloads)
+                    val completed = completeWithBigText(extras, payloads, resolvedTitle)
+                    val withPicture = attachNotificationPicture(notification, completed)
                     return ExtractedNotificationResult(
                         source = source,
                         senderName = resolvedTitle,
@@ -203,11 +204,12 @@ object NotificationContentExtractor {
             }
             if (payloads.isNotEmpty()) {
                 val isGroup = headerIsGroup || titleDerivedSubSender != null || payloads.any { it.isGroupChat }
+                val completed = completeWithBigText(extras, payloads, resolvedSenderName)
                 return ExtractedNotificationResult(
                     source = source,
                     senderName = resolvedSenderName,
                     isGroupChat = isGroup,
-                    payloads = attachNotificationPicture(notification, payloads),
+                    payloads = attachNotificationPicture(notification, completed),
                     shortcutId = shortcutId,
                 )
             }
@@ -244,6 +246,29 @@ object NotificationContentExtractor {
             ),
             shortcutId = shortcutId,
         )
+    }
+
+    /**
+     * LINE 可能只在 MessagingStyle／EXTRA_TEXT 放截斷預覽，
+     * 全文只在 EXTRA_BIG_TEXT。若 BIG_TEXT 比最後一則 payload 長、
+     * 且去除發送者前綴後以該 payload 開頭，用全文取代，避免長訊息被截斷。
+     * BIG_TEXT 不存在、較短或內容不相符時原樣回傳，不誤併多則訊息。
+     */
+    private fun completeWithBigText(
+        extras: Bundle,
+        payloads: List<IncomingMessagePayload>,
+        title: String,
+    ): List<IncomingMessagePayload> {
+        if (payloads.isEmpty()) return payloads
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?.toString()?.trim().orEmpty()
+        if (bigText.isEmpty()) return payloads
+        val last = payloads.last()
+        val (_, body) = splitSubSenderIfPresent(bigText, title)
+        if (body.length <= last.messageText.length) return payloads
+        val probe = last.messageText.take(20)
+        if (probe.isEmpty() || !body.startsWith(probe)) return payloads
+        return payloads.dropLast(1) + last.copy(messageText = body)
     }
 
     private fun extractMessageAttachment(
